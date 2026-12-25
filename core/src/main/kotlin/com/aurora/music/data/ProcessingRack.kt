@@ -64,7 +64,7 @@ data class ProcessingRack(
     }
 }
 
-enum class RackNodeKind { LEGACY_DSP, GAIN, EQ, SATURATION, STEREO, CROSSFEED, COMPRESSOR, LIMITER, DELAY, CONVOLUTION, UTILITY, DYNAMIC_EQ, MULTIBAND, LOUDNESS, ALIGNMENT_DELAY, DYNAMICS, TONE, SPACE, MODULATION, EXCITER }
+enum class RackNodeKind { LEGACY_DSP, GAIN, EQ, SATURATION, STEREO, CROSSFEED, COMPRESSOR, LIMITER, DELAY, CONVOLUTION, UTILITY, DYNAMIC_EQ, MULTIBAND, LOUDNESS, ALIGNMENT_DELAY, DYNAMICS, TONE, SPACE, MODULATION, EXCITER, BASS_XLIFT }
 
 enum class RackEqChannel { BOTH, LEFT, RIGHT }
 
@@ -88,6 +88,7 @@ data class ProcessingRackNode(
     val space: RackSpace? = null,
     val modulation: RackModulation? = null,
     val exciter: RackExciter? = null,
+    val bassX: RackBassXLift? = null,
 )
 
 private data class ProcessingRackDto(
@@ -164,6 +165,7 @@ object ProcessingRackCodec {
         RackNodeKind.MODULATION -> 6
         RackNodeKind.SPACE -> 8
         RackNodeKind.EXCITER -> 8
+        RackNodeKind.BASS_XLIFT -> 8
         else -> 0
     }
 

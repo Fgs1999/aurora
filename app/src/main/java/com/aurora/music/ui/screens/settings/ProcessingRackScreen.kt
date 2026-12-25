@@ -243,7 +243,8 @@ fun ProcessingRackScreen(contentPadding: PaddingValues, onBack: () -> Unit,
                                                 val node = ProcessingRackNode(UUID.randomUUID().toString(), kind.label(), kind,
                                                     wet = if (kind == RackNodeKind.SPACE) .25f else 1f,
                                                     audio = AudioPrefs(dspLimiterEnabled = false, dspLimiterCeilingDb = -1f),
-                                                    exciter = if (kind == RackNodeKind.EXCITER) RackExciter() else null)
+                                                    exciter = if (kind == RackNodeKind.EXCITER) RackExciter() else null,
+                                                    bassX = if (kind == RackNodeKind.BASS_XLIFT) RackBassXLift() else null)
                                                 change { RackStages.append(it, listOf(node)) }
                                                 editingId = node.id
                                             })
@@ -635,6 +636,7 @@ private fun RackNodeKind.label(): String = when (this) {
     RackNodeKind.SPACE -> appString(R.string.text_delay_reverb_8c8bb6)
     RackNodeKind.MODULATION -> appString(R.string.text_modulation_f3c1a2)
     RackNodeKind.EXCITER -> "Harmonic Exciter"
+    RackNodeKind.BASS_XLIFT -> "BassX Lift"
 }
 private fun ProcessingRackNode.summary(): String = when (kind) {
     RackNodeKind.LEGACY_DSP -> appString(R.string.text_original_effect_order_949d7d)
@@ -663,4 +665,5 @@ private fun ProcessingRackNode.summary(): String = when (kind) {
     })
     RackNodeKind.MODULATION -> (modulation ?: RackModulation()).mode.name.lowercase().replaceFirstChar { it.uppercase() }
     RackNodeKind.EXCITER -> (exciter ?: RackExciter()).summary()
+    RackNodeKind.BASS_XLIFT -> (bassX ?: RackBassXLift()).summary()
 }

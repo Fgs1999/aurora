@@ -90,6 +90,7 @@ internal class AdvancedNode(spec: ProcessingRackNode, rate: Int) : Node(spec.id,
         RackNodeKind.SPACE -> SpaceKernel(spec.space ?: RackSpace(), rate)
         RackNodeKind.MODULATION -> ModulationKernel(spec.modulation ?: RackModulation(), rate)
         RackNodeKind.EXCITER -> ExciterKernel(spec.exciter ?: RackExciter(), rate)
+        RackNodeKind.BASS_XLIFT -> BassXLiftKernel(spec.bassX ?: RackBassXLift(), rate)
         else -> UtilityKernel(spec.utility ?: RackUtility(), rate)
     }
     override val latencyFrames = if (bypass || wet == 0.0) 0 else kernel.latencyFrames

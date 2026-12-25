@@ -260,6 +260,42 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                 }
             }
         }
+        RackNodeKind.BASS_XLIFT -> {
+            val b = node.bassX ?: RackBassXLift()
+            fun edit(next: RackBassXLift) = onEdit { it.copy(bassX = next) }
+            fun rounded(value: Double, step: Double) = kotlin.math.round(value / step) * step
+            val presetIndex = RackBassXPresets.presets.indexOfFirst { it.settings == b.copy(inputDb = 0.0) } + 1
+            val clip = (meter?.peak ?: 0.0) >= 0.999999
+            SettingsGroup {
+                SettingsSwitchRow(title = "Bypass", checked = node.bypass, onCheckedChange = { bypass -> onEdit { it.copy(bypass = bypass) } })
+                RackModePicker("Preset", listOf("Custom") + RackBassXPresets.presets.map { it.name }, presetIndex) { index ->
+                    if (index > 0) edit(RackBassXPresets.presets[index - 1].applyTo(b))
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).background(if (clip) Color(0xFFF44336) else Color(0xFF9E9E9E), CircleShape))
+                    Text(if (clip) "Output clipping" else "Output level OK", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium)
+                }
+                Text("64-bit double precision · Flatwater BassX Lift style psychoacoustic bass enhancer (MaxxBass-style harmonics below Frequency)",
+                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SettingsGroup {
+                SegmentedRow("Monitor", listOf("Audio", "Harmonics", "Original Bass"), b.monitor.ordinal) { edit(b.copy(monitor = RackBassXMonitor.entries[it])) }
+                AdvancedSlider("Frequency", b.frequencyHz, 32.0..256.0, "Hz") { edit(b.copy(frequencyHz = rounded(it, 1.0).coerceIn(32.0, 256.0))) }
+                AdvancedSlider("Ratio", b.ratio, 1.0..4.0, ":1") { edit(b.copy(ratio = rounded(it, 0.01).coerceIn(1.0, 4.0))) }
+                AdvancedSlider("Response", b.responseMs, 10.0..30.0, "ms") { edit(b.copy(responseMs = rounded(it, 0.1).coerceIn(10.0, 30.0))) }
+                AdvancedSlider("Decay", b.decayDb, -24.0..-9.0, "dB") { edit(b.copy(decayDb = rounded(it, 0.1).coerceIn(-24.0, -9.0))) }
+                SegmentedRow("High Pass", listOf("6 dB/oct", "12 dB/oct", "24 dB/oct"), b.highPass.ordinal) { edit(b.copy(highPass = RackBassXHighPass.entries[it])) }
+            }
+            SettingsGroup {
+                Text("Mix", Modifier.padding(start = 20.dp, top = 10.dp), style = MaterialTheme.typography.titleSmall)
+                AdvancedSlider("Input", b.inputDb, -100.0..0.0, "dB") { edit(b.copy(inputDb = rounded(it, 0.1).coerceIn(-100.0, 0.0))) }
+                AdvancedSlider("Original Bass", b.originalBassDb, -100.0..12.0, "dB") { edit(b.copy(originalBassDb = rounded(it, 0.1).coerceIn(-100.0, 12.0))) }
+                AdvancedSlider("Harmonics", b.harmonicsDb, -100.0..12.0, "dB") { edit(b.copy(harmonicsDb = rounded(it, 0.1).coerceIn(-100.0, 12.0))) }
+                BassXBandGraph(b, Modifier.fillMaxWidth().height(140.dp).padding(horizontal = 20.dp, vertical = 8.dp))
+                Text("Original bass (blue) and generated harmonics (orange). Below Frequency the bass gets harmonics for small speakers; above it the signal passes unaltered.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         RackNodeKind.SATURATION -> SettingsGroup {
             SegmentedRow(appString(R.string.text_oversampling_75358a), listOf(appString(R.string.text_off_e3de5a), "2×", "4×", "8×"), listOf(1, 2, 4, 8).indexOf(node.oversampling ?: 1)) { value ->
                 onEdit { it.copy(oversampling = listOf(1, 2, 4, 8)[value]) }
@@ -289,6 +325,53 @@ private fun ExciterFrequencyField(label: String, value: Double, modifier: Modifi
         if (parsed != null && parsed in 20.0..20000.0) onValue(parsed)
     }, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
         modifier = modifier, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+}
+
+@Composable
+private fun BassXBandGraph(settings: RackBassXLift, modifier: Modifier = Modifier) {
+    val blue = Color(0xFF2196F3)
+    val orange = Color(0xFFFF9800)
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    Canvas(modifier) {
+        val width = size.width
+        val height = size.height
+        fun yOf(db: Double): Float = (height * ((12.0 - db) / 36.0)).toFloat().coerceIn(0f, height)
+        for (db in listOf(12.0, 0.0, -12.0, -24.0)) drawLine(grid, Offset(0f, yOf(db)), Offset(width, yOf(db)), 1.dp.toPx())
+        for (hz in listOf(32.0, 64.0, 128.0, 256.0)) {
+            val x = (kotlin.math.ln(hz / 16.0) / kotlin.math.ln(32.0)).toFloat() * width
+            drawLine(grid, Offset(x, 0f), Offset(x, height), 1.dp.toPx())
+        }
+        val f = settings.frequencyHz.coerceIn(32.0, 256.0)
+        val dec = settings.decayDb
+        val fu = f * kotlin.math.exp(1.72 + 0.031 * (dec + 15.0))
+        fun buildCurve(sample: (Double) -> Double?): Path? {
+            var path: Path? = null
+            var x = 0f
+            while (x <= width) {
+                val hz = 16.0 * Math.pow(2.0, 5.0 * x / width)
+                val db = sample(hz)
+                if (db != null) {
+                    val p = path ?: Path().also { path = it; it.moveTo(x, yOf(db)) }
+                    p.lineTo(x, yOf(db))
+                }
+                x += 2f
+            }
+            return path
+        }
+        buildCurve { hz -> if (settings.originalBassDb <= -99.0) null else
+            settings.originalBassDb - 10.0 * kotlin.math.log10(1.0 + Math.pow(hz / f, 6.0)) }?.let { drawPath(it, blue, style = Stroke(2.dp.toPx())) }
+        buildCurve { hz ->
+            if (settings.harmonicsDb <= -99.0) null else {
+                var db = settings.harmonicsDb
+                db -= when (settings.highPass) {
+                    RackBassXHighPass.SIX -> 10.0 * kotlin.math.log10(1.0 + Math.pow(20.0 / hz, 4.0))
+                    RackBassXHighPass.TWELVE -> 10.0 * kotlin.math.log10(1.0 + Math.pow(f / hz, 4.0))
+                    RackBassXHighPass.TWENTY_FOUR -> 10.0 * kotlin.math.log10(1.0 + Math.pow(f / hz, 6.0))
+                }
+                db - 10.0 * kotlin.math.log10(1.0 + Math.pow(hz / fu, 4.7))
+            }
+        }?.let { drawPath(it, orange, style = Stroke(2.dp.toPx())) }
+    }
 }
 
 @Composable

@@ -40,7 +40,7 @@ data class RackModulation(val mode: RackModulationMode = RackModulationMode.CHOR
     val feedback: Double = 0.2)
 
 object RackAdvancedCodec {
-    val nodeKeys = setOf("inputs", "utility", "dynamic", "multiband", "loudness", "impulseId", "oversampling", "dynamics", "tone", "space", "modulation", "exciter")
+    val nodeKeys = setOf("inputs", "utility", "dynamic", "multiband", "loudness", "impulseId", "oversampling", "dynamics", "tone", "space", "modulation", "exciter", "bassX")
     private val gson = Gson()
     private fun Double.bound(min: Double, max: Double, name: String) {
         require(isFinite() && this in min..max) { "Invalid $name." }
@@ -102,6 +102,10 @@ object RackAdvancedCodec {
                 require(node.kind == RackNodeKind.EXCITER) { "Unexpected exciter settings." }
                 e.validate()
             }
+            node.bassX?.let { b ->
+                require(node.kind == RackNodeKind.BASS_XLIFT) { "Unexpected bass enhancer settings." }
+                b.validate()
+            }
             preceding += node.id
         }
         rack.output?.let { validateInputs(it, preceding) }
@@ -156,6 +160,13 @@ object RackAdvancedCodec {
                 channel = RackExciterChannel.valueOf(string(e, "channel")), width = number(e, "width"),
                 monitor = bool(e, "monitor"))
         },
+        bassX = o.get("bassX")?.let { v ->
+            val b = objectFields(v, setOf("inputDb", "frequencyHz", "decayDb", "responseMs", "ratio", "monitor", "highPass", "originalBassDb", "harmonicsDb"))
+            RackBassXLift(inputDb = number(b, "inputDb"), frequencyHz = number(b, "frequencyHz"), decayDb = number(b, "decayDb"),
+                responseMs = number(b, "responseMs"), ratio = number(b, "ratio"),
+                monitor = RackBassXMonitor.valueOf(string(b, "monitor")), highPass = RackBassXHighPass.valueOf(string(b, "highPass")),
+                originalBassDb = number(b, "originalBassDb"), harmonicsDb = number(b, "harmonicsDb"))
+        },
         inputs = o.get("inputs")?.let(::readInputs),
         oversampling = if (o.has("oversampling")) number(o, "oversampling").also { require(it == it.toInt().toDouble()) }.toInt() else null,
         impulseId = if (o.has("impulseId")) string(o, "impulseId") else null,
@@ -190,4 +201,4 @@ object RackAdvancedCodec {
     private fun number(o: JsonObject, k: String): Double = o.get(k).let { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber && it.asDouble.isFinite()); it.asDouble }
 }
 
-fun ProcessingRack.usesGraph(): Boolean = output != null || nodes.any { it.inputs != null || it.kind in listOf(RackNodeKind.ALIGNMENT_DELAY, RackNodeKind.TONE, RackNodeKind.SPACE, RackNodeKind.MODULATION, RackNodeKind.EXCITER) || (it.oversampling ?: 1) > 1 } || nodes.count { it.kind == RackNodeKind.CONVOLUTION } > 1
+fun ProcessingRack.usesGraph(): Boolean = output != null || nodes.any { it.inputs != null || it.kind in listOf(RackNodeKind.ALIGNMENT_DELAY, RackNodeKind.TONE, RackNodeKind.SPACE, RackNodeKind.MODULATION, RackNodeKind.EXCITER, RackNodeKind.BASS_XLIFT) || (it.oversampling ?: 1) > 1 } || nodes.count { it.kind == RackNodeKind.CONVOLUTION } > 1
