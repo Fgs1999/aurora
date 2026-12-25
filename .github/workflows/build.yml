@@ -148,3 +148,4 @@ jobs:
           name: aurora-android-release
           path: app/build/outputs/apk/release/Aurora-*.apk
           if-no-files-found: error
+          #fin
