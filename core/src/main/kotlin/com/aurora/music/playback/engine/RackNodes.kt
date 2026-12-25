@@ -89,17 +89,24 @@ internal class AdvancedNode(spec: ProcessingRackNode, rate: Int) : Node(spec.id,
         RackNodeKind.TONE -> ToneKernel(spec.tone ?: RackTone(), rate)
         RackNodeKind.SPACE -> SpaceKernel(spec.space ?: RackSpace(), rate)
         RackNodeKind.MODULATION -> ModulationKernel(spec.modulation ?: RackModulation(), rate)
+        RackNodeKind.EXCITER -> ExciterKernel(spec.exciter ?: RackExciter(), rate)
         else -> UtilityKernel(spec.utility ?: RackUtility(), rate)
     }
     override val latencyFrames = if (bypass || wet == 0.0) 0 else kernel.latencyFrames
     override val tailFrames = if (bypass || wet == 0.0) 0 else kernel.tailFrames
     @Volatile private var reduction = 0.0
+    @Volatile private var exciterLed = 0.0
     private val bandChanges = DoubleArray(3)
     override fun process(block: AudioBlock) {
         kernel.process(block, volume); reduction = kernel.reductionDb
         if (kind == RackNodeKind.MULTIBAND) for (i in 0..2) bandChanges[i] = kernel.bandReductionDb(i)
+        if (kernel is ExciterKernel) exciterLed = kernel.ledState.ordinal.toDouble()
     }
-    override fun meter() = RackNodeMeter(id, peak, reduction, if (kind == RackNodeKind.MULTIBAND) bandChanges.toList() else emptyList())
+    override fun meter() = RackNodeMeter(id, peak, reduction, when {
+        kind == RackNodeKind.MULTIBAND -> bandChanges.toList()
+        kind == RackNodeKind.EXCITER -> listOf(exciterLed)
+        else -> emptyList()
+    })
     override fun reset() { kernel.reset(); reduction = 0.0; bandChanges.fill(0.0) }
     override fun copyState(previous: Node) { if (previous is AdvancedNode) kernel.copyStateFrom(previous.kernel) }
 }

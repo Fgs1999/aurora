@@ -133,6 +133,7 @@ object RackHeadroomAnalyzer {
                     RackNodeKind.DYNAMIC_EQ -> (node.dynamic ?: RackDynamicEq()).let { it.dynamics.makeupDb + if (it.upward) it.dynamics.rangeDb else 0.0 }
                     RackNodeKind.MULTIBAND -> 20 * log10((node.multiband ?: RackMultiband()).bands.sumOf { if (it.mute) 0.0 else 10.0.pow(it.makeupDb / 20) }.coerceAtLeast(1e-15))
                     RackNodeKind.LOUDNESS -> (node.loudness ?: RackLoudness()).let { it.bassCapDb + it.trebleCapDb }
+                    RackNodeKind.EXCITER -> (node.exciter ?: RackExciter()).let { if (it.amount <= 0.0) 0.0 else 3.0 }
                     RackNodeKind.UTILITY -> (node.utility ?: RackUtility()).let {
                         20 * log10(max(abs(it.ll) + abs(it.lr), abs(it.rl) + abs(it.rr)).coerceAtLeast(1e-15)) + if (it.monoBassHz > 0) 6.021 else 0.0
                     }
@@ -151,7 +152,7 @@ object RackHeadroomAnalyzer {
         }
         val boost = 20 * sum(rack.output ?: listOf(RackInput(rack.nodes.lastOrNull()?.id ?: RackInput.INPUT))) / ln(10.0)
         return RackHeadroom(rate, boost, if (boost > .001) -boost - 1 else 0.0,
-            rack.nodes.any { it.kind in listOf(RackNodeKind.SATURATION, RackNodeKind.DYNAMIC_EQ, RackNodeKind.MULTIBAND, RackNodeKind.DYNAMICS, RackNodeKind.TONE) },
+            rack.nodes.any { it.kind in listOf(RackNodeKind.SATURATION, RackNodeKind.DYNAMIC_EQ, RackNodeKind.MULTIBAND, RackNodeKind.DYNAMICS, RackNodeKind.TONE, RackNodeKind.EXCITER) },
             rack.nodes.any { it.kind == RackNodeKind.CONVOLUTION })
     }
 

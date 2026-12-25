@@ -62,6 +62,7 @@ internal class RackAtRate(saved: ProcessingRack, private val rate: Int, private 
     private fun oversampledFrames(node: ProcessingRackNode): Long = if (!node.runs) 0L else when (node.kind) {
         RackNodeKind.SATURATION -> (node.oversampling ?: 1).let { if (it > 1) it.toLong() * rate else 0L }
         RackNodeKind.TONE -> (node.tone ?: RackTone()).let { if (it.mode != RackToneMode.BASS && it.amount > 0 && it.driveDb > 0) 2L * rate else 0L }
+        RackNodeKind.EXCITER -> (node.exciter ?: RackExciter()).let { if (it.amount > 0) (if (rate <= 48000) 4L else 2L) * rate else 0L }
         else -> 0L
     }
 
@@ -70,6 +71,7 @@ internal class RackAtRate(saved: ProcessingRack, private val rate: Int, private 
             (it.timeMs / 1000 * rate * 2 + rate * .35).toLong() + if (it.mode == RackSpaceMode.REVERB) ReverbKernel.storageSamples(rate) else 0L
         }
         RackNodeKind.MODULATION -> (rate * .12).toLong()
+        RackNodeKind.EXCITER -> (node.exciter ?: RackExciter()).let { if (it.amount > 0 && it.phase == RackExciterPhase.LINEAR) (rate * .01).toLong() + 512 else 0L }
         else -> 0L
     }
 

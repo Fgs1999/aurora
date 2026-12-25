@@ -200,7 +200,7 @@ class ProductionSerialRack private constructor(
                     if (routed && ir != null && spec.runs) SyncConvolutionNode(spec, ir, sampleRate) else PassiveNode(spec)
                 }
                 // a stage that is off needs no delay memory
-                RackNodeKind.SPACE, RackNodeKind.MODULATION -> if (spec.runs) AdvancedNode(spec, sampleRate) else PassiveNode(spec)
+                RackNodeKind.SPACE, RackNodeKind.MODULATION, RackNodeKind.EXCITER -> if (spec.runs) AdvancedNode(spec, sampleRate) else PassiveNode(spec)
                 RackNodeKind.UTILITY, RackNodeKind.DYNAMIC_EQ, RackNodeKind.MULTIBAND, RackNodeKind.LOUDNESS, RackNodeKind.DYNAMICS, RackNodeKind.TONE -> AdvancedNode(spec, sampleRate)
                 RackNodeKind.ALIGNMENT_DELAY -> AlignmentNode(spec, sampleRate)
                 RackNodeKind.SATURATION -> if ((spec.oversampling ?: 1) > 1) OversampledNode(spec) else EffectsNode(spec.id, spec.kind, spec.bypass, spec.wet.toDouble(), format, params(spec.kind, spec.audio))
@@ -212,7 +212,8 @@ class ProductionSerialRack private constructor(
             val headroom = if (rack.autoHeadroom) RackHeadroomAnalyzer.analyze(playable.rack, sampleRate, impulse, impulseMap) else null
             return ProductionSerialRack(format, (headroom?.description()?.plus(" → ") ?: "") +
                 (if (rack.usesGraph()) "Routed graph · " else "") + stages.joinToString(if (rack.usesGraph()) " · " else " → ") {
-                it.kind.name.replace('_', ' ') + (if (it.eqChannel == RackEqChannel.BOTH) "" else " [${it.eqChannel.name.lowercase().replaceFirstChar { c -> c.uppercase() }}]") + playable.note(it)
+                it.kind.name.replace('_', ' ') + (if (it.kind == RackNodeKind.EXCITER && it.runs) exciterDetail(it.exciter ?: RackExciter()) else "") +
+                    (if (it.eqChannel == RackEqChannel.BOTH) "" else " [${it.eqChannel.name.lowercase().replaceFirstChar { c -> c.uppercase() }}]") + playable.note(it)
             }, true, nodes, index, convolver, spec?.wet?.toDouble() ?: 1.0,
                 10.0.pow((spec?.audio?.dspConvMakeupDb ?: 0f).toDouble() / 20.0),
                 when {
@@ -261,6 +262,14 @@ class ProductionSerialRack private constructor(
                 RackNodeKind.DELAY -> neutral.copy(delayLeftMs = a.dspDelayLeftMs, delayRightMs = a.dspDelayRightMs)
                 else -> neutral
             }
+        }
+
+        internal fun exciterDetail(e: RackExciter): String = buildString {
+            append(" · 64-bit · ").append(e.mode.name)
+            append(" · ").append(if (e.phase == RackExciterPhase.LINEAR) "Linear Phase" else "Minimum Phase")
+            if (e.mastering) append(" · Mastering")
+            if (e.secondEnabled) append(" · 2nd")
+            if (e.monitor) append(" · Monitor")
         }
 
         private fun convolver(impulse: ImpulseResponse, rate: Int): PrecisionConvolver = impulse.createConvolver(rate, OUTPUT_FRAMES)

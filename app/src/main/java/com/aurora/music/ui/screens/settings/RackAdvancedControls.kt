@@ -5,17 +5,28 @@ import com.aurora.music.R
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import com.aurora.music.ui.theme.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import com.aurora.music.data.*
 import com.aurora.music.data.ir.ImpulseLibraryEntry
 import com.aurora.music.playback.engine.RackNodeMeter
@@ -138,6 +149,117 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                     AdvancedSlider(appString(R.string.text_feedback_c8d767), m.feedback * 100, -65.0..65.0, "%") { edit(m.copy(feedback = it / 100)) }
             }
         }
+        RackNodeKind.EXCITER -> {
+            val e = node.exciter ?: RackExciter()
+            fun edit(next: RackExciter) = onEdit { it.copy(exciter = next) }
+            var advanced by remember(node.id) { mutableStateOf(false) }
+            val led = ExciterLedState.entries.getOrElse((meter?.bandChangesDb?.firstOrNull() ?: 0.0).toInt()) { ExciterLedState.IDLE }
+            val ledColor = when (led) {
+                ExciterLedState.IDLE -> Color(0xFF9E9E9E)
+                ExciterLedState.ACTIVE -> Color(0xFFFFC107)
+                ExciterLedState.CLIPPING -> Color(0xFFF44336)
+            }
+            val presetIndex = RackExciterPresets.presets.indexOfFirst { it.settings == e } + 1
+            SettingsGroup {
+                SettingsSwitchRow(title = "Bypass", checked = node.bypass, onCheckedChange = { bypass -> onEdit { it.copy(bypass = bypass) } })
+                RackModePicker("Preset", listOf("Custom") + RackExciterPresets.presets.map { it.name }, presetIndex) { index ->
+                    if (index > 0) edit(RackExciterPresets.presets[index - 1].settings)
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).background(ledColor, CircleShape))
+                    Text("Harmonics LED: ${led.name}", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium)
+                }
+                Text("64-bit double precision · Weiss-style coherent additive exciter (DRY is never attenuated)",
+                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SettingsGroup {
+                SegmentedRow("Mode", listOf("Soft", "Hard", "Poly 3", "Poly 5"), e.mode.ordinal) { edit(e.copy(mode = RackExciterMode.entries[it])) }
+                AdvancedSlider("Harmonics", e.harmonics * 100, 0.0..100.0, "%") { edit(e.copy(harmonics = it / 100)) }
+                AdvancedSlider("Exciter Amount", e.amount * 100, 0.0..100.0, "%") { edit(e.copy(amount = it / 100)) }
+                AdvancedSlider("Width", e.width * 100, 0.0..200.0, "%") { edit(e.copy(width = it / 100)) }
+                SettingsSwitchRow(title = "Mastering (suppress fundamental)", checked = e.mastering, onCheckedChange = { edit(e.copy(mastering = it)) })
+                SettingsSwitchRow(title = "Adaptive", checked = e.adaptive, onCheckedChange = { edit(e.copy(adaptive = it)) })
+                SettingsSwitchRow(title = "2nd Harmonic", checked = e.secondEnabled, onCheckedChange = { edit(e.copy(secondEnabled = it)) })
+                SettingsSwitchRow(title = "Subtle", checked = e.subtle, onCheckedChange = { edit(e.copy(subtle = it)) })
+                SettingsSwitchRow(title = "Monitor (WET only)", checked = e.monitor, onCheckedChange = { edit(e.copy(monitor = it)) })
+            }
+            SettingsGroup {
+                Text("Pre / Post Bands", Modifier.padding(start = 20.dp, top = 10.dp), style = MaterialTheme.typography.titleSmall)
+                val latest by rememberUpdatedState(e)
+                val applyEdit by rememberUpdatedState(onEdit)
+                var activeHandle by remember(node.id) { mutableIntStateOf(-1) }
+                Canvas(Modifier.fillMaxWidth().height(130.dp).padding(horizontal = 20.dp, vertical = 8.dp).pointerInput(node.id) {
+                    fun frequencyAt(x: Float): Double = 20.0 * Math.pow(1000.0, (x / size.width.toFloat()).toDouble().coerceIn(0.0, 1.0))
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val frequency = frequencyAt(offset.x)
+                            val s = latest
+                            val values = doubleArrayOf(s.preHighPassHz, s.preLowPassHz, s.postHighPassHz, s.postLowPassHz)
+                            var best = 0
+                            var distance = kotlin.math.abs(values[0] - frequency)
+                            for (index in 1..3) {
+                                val d = kotlin.math.abs(values[index] - frequency)
+                                if (d < distance) { distance = d; best = index }
+                            }
+                            activeHandle = best
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val index = activeHandle
+                            if (index in 0..3) {
+                                val frequency = frequencyAt(change.position.x)
+                                applyEdit { node -> node.copy(exciter = editExciterBand(node.exciter ?: RackExciter(), index, frequency)) }
+                            }
+                        },
+                        onDragEnd = { activeHandle = -1 },
+                        onDragCancel = { activeHandle = -1 },
+                    )
+                }) {
+                    val grid = MaterialTheme.colorScheme.outlineVariant
+                    val primary = MaterialTheme.colorScheme.primary
+                    val tertiary = MaterialTheme.colorScheme.tertiary
+                    fun xOf(hz: Double): Float = (kotlin.math.ln(hz.coerceIn(20.0, 20000.0) / 20.0) / kotlin.math.ln(1000.0)).toFloat().coerceIn(0f, 1f) * size.width
+                    for (hz in listOf(20.0, 100.0, 1000.0, 10000.0, 20000.0)) {
+                        val x = xOf(hz)
+                        drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    }
+                    val preLeft = xOf(e.preHighPassHz)
+                    val preRight = xOf(e.preLowPassHz)
+                    val postLeft = xOf(e.postHighPassHz)
+                    val postRight = xOf(e.postLowPassHz)
+                    drawRect(primary.copy(alpha = .28f), Offset(preLeft, size.height * .16f), Size((preRight - preLeft).coerceAtLeast(1f), size.height * .26f))
+                    drawRect(tertiary.copy(alpha = .28f), Offset(postLeft, size.height * .58f), Size((postRight - postLeft).coerceAtLeast(1f), size.height * .26f))
+                    drawLine(primary, Offset(preLeft, size.height * .10f), Offset(preLeft, size.height * .48f), 2.dp.toPx())
+                    drawLine(primary, Offset(preRight, size.height * .10f), Offset(preRight, size.height * .48f), 2.dp.toPx())
+                    drawLine(tertiary, Offset(postLeft, size.height * .52f), Offset(postLeft, size.height * .90f), 2.dp.toPx())
+                    drawLine(tertiary, Offset(postRight, size.height * .52f), Offset(postRight, size.height * .90f), 2.dp.toPx())
+                    for (hz in listOf(e.preHighPassHz, e.preLowPassHz)) drawCircle(primary, 6.dp.toPx(), Offset(xOf(hz), size.height * .29f))
+                    for (hz in listOf(e.postHighPassHz, e.postLowPassHz)) drawCircle(tertiary, 6.dp.toPx(), Offset(xOf(hz), size.height * .71f))
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExciterFrequencyField("Pre HP Hz", e.preHighPassHz, Modifier.weight(1f)) { hz -> edit(editExciterBand(e, 0, hz)) }
+                    ExciterFrequencyField("Pre LP Hz", e.preLowPassHz, Modifier.weight(1f)) { hz -> edit(editExciterBand(e, 1, hz)) }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExciterFrequencyField("Post HP Hz", e.postHighPassHz, Modifier.weight(1f)) { hz -> edit(editExciterBand(e, 2, hz)) }
+                    ExciterFrequencyField("Post LP Hz", e.postLowPassHz, Modifier.weight(1f)) { hz -> edit(editExciterBand(e, 3, hz)) }
+                }
+                Text("Drag the handles or type exact frequencies. Pre filters what is excited; Post filters which harmonics pass.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SettingsGroup {
+                SettingsNavRow(Icons.Filled.Settings, "Advanced", if (advanced) "Hide slope, phase, stereo and harmonic level" else "Filter slope, Linear Phase, M/S, ganged, 2nd level, Subtle Gain") { advanced = !advanced }
+                if (advanced) {
+                    SegmentedRow("Filter Slope", listOf("Gentle (12 dB/oct)", "Steep (24 dB/oct)"), e.slope.ordinal) { edit(e.copy(slope = RackExciterSlope.entries[it])) }
+                    SettingsSwitchRow(title = "Linear Phase", checked = e.phase == RackExciterPhase.LINEAR, onCheckedChange = { edit(e.copy(phase = if (it) RackExciterPhase.LINEAR else RackExciterPhase.MINIMUM)) })
+                    SegmentedRow("Stereo Mode", listOf("L/R", "M/S"), e.stereoMode.ordinal) { edit(e.copy(stereoMode = RackExciterStereo.entries[it])) }
+                    SettingsSwitchRow(title = "Ganged", checked = e.ganged, onCheckedChange = { edit(e.copy(ganged = it)) })
+                    SegmentedRow("Channel", listOf("Ch 1", "Ch 2"), e.channel.ordinal) { edit(e.copy(channel = RackExciterChannel.entries[it])) }
+                    AdvancedSlider("2nd Harmonic Level", e.secondLevel * 100, 0.0..100.0, "%") { edit(e.copy(secondLevel = it / 100)) }
+                    SegmentedRow("Subtle Gain", listOf("-12 dB", "-24 dB"), if (e.subtleGainDb == -24.0) 1 else 0) { edit(e.copy(subtleGainDb = if (it == 0) -12.0 else -24.0)) }
+                }
+            }
+        }
         RackNodeKind.SATURATION -> SettingsGroup {
             SegmentedRow(appString(R.string.text_oversampling_75358a), listOf(appString(R.string.text_off_e3de5a), "2×", "4×", "8×"), listOf(1, 2, 4, 8).indexOf(node.oversampling ?: 1)) { value ->
                 onEdit { it.copy(oversampling = listOf(1, 2, 4, 8)[value]) }
@@ -145,6 +267,28 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
         }
         else -> Unit
     }
+}
+
+private fun editExciterBand(settings: RackExciter, handle: Int, hz: Double): RackExciter {
+    val frequency = hz.coerceIn(20.0, 20000.0)
+    return when (handle) {
+        0 -> settings.copy(preHighPassHz = frequency.coerceAtMost(settings.preLowPassHz - 1.0).coerceAtLeast(20.0))
+        1 -> settings.copy(preLowPassHz = frequency.coerceAtLeast(settings.preHighPassHz + 1.0).coerceAtMost(20000.0))
+        2 -> settings.copy(postHighPassHz = frequency.coerceAtMost(settings.postLowPassHz - 1.0).coerceAtLeast(20.0))
+        else -> settings.copy(postLowPassHz = frequency.coerceAtLeast(settings.postHighPassHz + 1.0).coerceAtMost(20000.0))
+    }
+}
+
+@Composable
+private fun ExciterFrequencyField(label: String, value: Double, modifier: Modifier = Modifier, onValue: (Double) -> Unit) {
+    var text by remember(value) { mutableStateOf(kotlin.math.round(value).toInt().toString()) }
+    OutlinedTextField(text, { input ->
+        val filtered = input.filter { it.isDigit() || it == '.' }.take(8)
+        text = filtered
+        val parsed = filtered.toDoubleOrNull()
+        if (parsed != null && parsed in 20.0..20000.0) onValue(parsed)
+    }, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
+        modifier = modifier, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 }
 
 @Composable

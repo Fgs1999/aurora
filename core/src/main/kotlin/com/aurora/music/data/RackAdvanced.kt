@@ -40,7 +40,7 @@ data class RackModulation(val mode: RackModulationMode = RackModulationMode.CHOR
     val feedback: Double = 0.2)
 
 object RackAdvancedCodec {
-    val nodeKeys = setOf("inputs", "utility", "dynamic", "multiband", "loudness", "impulseId", "oversampling", "dynamics", "tone", "space", "modulation")
+    val nodeKeys = setOf("inputs", "utility", "dynamic", "multiband", "loudness", "impulseId", "oversampling", "dynamics", "tone", "space", "modulation", "exciter")
     private val gson = Gson()
     private fun Double.bound(min: Double, max: Double, name: String) {
         require(isFinite() && this in min..max) { "Invalid $name." }
@@ -98,6 +98,10 @@ object RackAdvancedCodec {
                 m.rateHz.bound(.05, 10.0, "modulation rate"); m.depth.bound(0.0, 1.0, "modulation depth")
                 m.stereoPhase.bound(0.0, 180.0, "stereo phase"); m.feedback.bound(-.65, .65, "modulation feedback")
             }
+            node.exciter?.let { e ->
+                require(node.kind == RackNodeKind.EXCITER) { "Unexpected exciter settings." }
+                e.validate()
+            }
             preceding += node.id
         }
         rack.output?.let { validateInputs(it, preceding) }
@@ -136,6 +140,22 @@ object RackAdvancedCodec {
             val m = objectFields(v, setOf("mode", "rateHz", "depth", "stereoPhase", "feedback"))
             RackModulation(RackModulationMode.valueOf(string(m,"mode")), number(m,"rateHz"), number(m,"depth"), number(m,"stereoPhase"), number(m,"feedback"))
         },
+        exciter = o.get("exciter")?.let { v ->
+            val e = objectFields(v, setOf("amount", "harmonics", "mode", "preHighPassHz", "preLowPassHz",
+                "postHighPassHz", "postLowPassHz", "slope", "phase", "mastering", "adaptive", "secondEnabled",
+                "secondLevel", "subtle", "subtleGainDb", "stereoMode", "ganged", "channel", "width", "monitor"))
+            RackExciter(amount = number(e, "amount"), harmonics = number(e, "harmonics"),
+                mode = RackExciterMode.valueOf(string(e, "mode")),
+                preHighPassHz = number(e, "preHighPassHz"), preLowPassHz = number(e, "preLowPassHz"),
+                postHighPassHz = number(e, "postHighPassHz"), postLowPassHz = number(e, "postLowPassHz"),
+                slope = RackExciterSlope.valueOf(string(e, "slope")), phase = RackExciterPhase.valueOf(string(e, "phase")),
+                mastering = bool(e, "mastering"), adaptive = bool(e, "adaptive"),
+                secondEnabled = bool(e, "secondEnabled"), secondLevel = number(e, "secondLevel"),
+                subtle = bool(e, "subtle"), subtleGainDb = number(e, "subtleGainDb"),
+                stereoMode = RackExciterStereo.valueOf(string(e, "stereoMode")), ganged = bool(e, "ganged"),
+                channel = RackExciterChannel.valueOf(string(e, "channel")), width = number(e, "width"),
+                monitor = bool(e, "monitor"))
+        },
         inputs = o.get("inputs")?.let(::readInputs),
         oversampling = if (o.has("oversampling")) number(o, "oversampling").also { require(it == it.toInt().toDouble()) }.toInt() else null,
         impulseId = if (o.has("impulseId")) string(o, "impulseId") else null,
@@ -170,4 +190,4 @@ object RackAdvancedCodec {
     private fun number(o: JsonObject, k: String): Double = o.get(k).let { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber && it.asDouble.isFinite()); it.asDouble }
 }
 
-fun ProcessingRack.usesGraph(): Boolean = output != null || nodes.any { it.inputs != null || it.kind in listOf(RackNodeKind.ALIGNMENT_DELAY, RackNodeKind.TONE, RackNodeKind.SPACE, RackNodeKind.MODULATION) || (it.oversampling ?: 1) > 1 } || nodes.count { it.kind == RackNodeKind.CONVOLUTION } > 1
+fun ProcessingRack.usesGraph(): Boolean = output != null || nodes.any { it.inputs != null || it.kind in listOf(RackNodeKind.ALIGNMENT_DELAY, RackNodeKind.TONE, RackNodeKind.SPACE, RackNodeKind.MODULATION, RackNodeKind.EXCITER) || (it.oversampling ?: 1) > 1 } || nodes.count { it.kind == RackNodeKind.CONVOLUTION } > 1
