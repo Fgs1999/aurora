@@ -38,12 +38,25 @@ jobs:
           java-version: 21
           cache: gradle
 
+      # Maven Central sometimes answers 429 (Too Many Requests); retry with a short pause.
       - name: Test
-        run: bash ./gradlew --no-daemon --continue :core:test :app:testDebugUnitTest
+        run: |
+          for i in 1 2 3; do
+            bash ./gradlew --no-daemon --continue -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=2000 :core:test :app:testDebugUnitTest && exit 0
+            echo "Test attempt $i failed, retrying in 30s..."
+            sleep 30
+          done
+          exit 1
 
       - name: Build APK
         if: ${{ !cancelled() }}
-        run: bash ./gradlew --no-daemon :app:assembleDebug
+        run: |
+          for i in 1 2 3; do
+            bash ./gradlew --no-daemon -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=2000 :app:assembleDebug && exit 0
+            echo "Build attempt $i failed, retrying in 30s..."
+            sleep 30
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
