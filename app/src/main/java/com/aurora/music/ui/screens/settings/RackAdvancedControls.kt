@@ -188,6 +188,9 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                 val latest by rememberUpdatedState(e)
                 val applyEdit by rememberUpdatedState(onEdit)
                 var activeHandle by remember(node.id) { mutableIntStateOf(-1) }
+                val grid = MaterialTheme.colorScheme.outlineVariant
+                val primary = MaterialTheme.colorScheme.primary
+                val tertiary = MaterialTheme.colorScheme.tertiary
                 Canvas(Modifier.fillMaxWidth().height(130.dp).padding(horizontal = 20.dp, vertical = 8.dp).pointerInput(node.id) {
                     fun frequencyAt(x: Float): Double = 20.0 * Math.pow(1000.0, (x / size.width.toFloat()).toDouble().coerceIn(0.0, 1.0))
                     detectDragGestures(
@@ -215,9 +218,6 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                         onDragCancel = { activeHandle = -1 },
                     )
                 }) {
-                    val grid = MaterialTheme.colorScheme.outlineVariant
-                    val primary = MaterialTheme.colorScheme.primary
-                    val tertiary = MaterialTheme.colorScheme.tertiary
                     fun xOf(hz: Double): Float = (kotlin.math.ln(hz.coerceIn(20.0, 20000.0) / 20.0) / kotlin.math.ln(1000.0)).toFloat().coerceIn(0f, 1f) * size.width
                     for (hz in listOf(20.0, 100.0, 1000.0, 10000.0, 20000.0)) {
                         val x = xOf(hz)
