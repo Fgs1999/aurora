@@ -3,6 +3,7 @@ package com.aurora.music.playback.engine
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 
 /**
  * Raw weight data decoded from the binary resource. Every value is read with [Float.fromBits] /
@@ -22,23 +23,48 @@ internal class BassXLiftWeightData(
  * Reader for `bassxlift_weights.bin`. The file stores the Flatwater BassX Lift GRU weights and the
  * measured output scale K(F), generated from the original `dsp/Net.h` data (AGPL-3.0).
  *
- * Layout (little endian):
- * - header, 28 bytes: magic `0x42584C57`, format version, HIDDEN, INPUTS, KOut count, section count,
- *   BOUT (float32 bits)
- * - section table, 6 entries of 16 bytes: id, element size (bytes), element count, absolute byte offset
- * - data, in section order: Wih (float32), Whh (float32), Bih (float32), Bhh (float32), Wout (float32),
- *   KOut (float64, one value per integer frequency 32..256 Hz)
+ * Layout (all values little endian):
+ * - header, 32 bytes: magic `0x42584C57`, format version (2), HIDDEN, INPUTS, KOut count, section
+ *   count, BOUT (float32 bits), payload CRC-32
+ * - section table, 6 entries of 24 bytes: id, type id, rows, cols, element count, absolute byte offset
+ *   (type id 1 = IEEE 754 binary32, 2 = IEEE 754 binary64)
+ * - data, in section order: Wih (float32, 144x7), Whh (float32, 144x48), Bih (float32, 144x1),
+ *   Bhh (float32, 144x1), Wout (float32, 48x1), KOut (float64, 225x1, one value per integer
+ *   frequency 32..256 Hz)
  */
 internal object BassXLiftWeightsLoader {
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
     const val KOUT_COUNT = 225
     const val RESOURCE = "/com/aurora/music/playback/engine/bassxlift_weights.bin"
 
-    private const val MAGIC = 0x42584C57
-    private const val SECTION_COUNT = 6
-    private const val HEADER_BYTES = 28
-    private const val TABLE_ENTRY_BYTES = 16
+    const val MAGIC = 0x42584C57
+    const val SECTION_COUNT = 6
+    const val HEADER_BYTES = 32
+    const val TABLE_ENTRY_BYTES = 24
+    const val DATA_OFFSET = HEADER_BYTES + TABLE_ENTRY_BYTES * SECTION_COUNT
+    const val TYPE_FLOAT32 = 1
+    const val TYPE_FLOAT64 = 2
 
+    private val EXPECTED_IDS = intArrayOf(1, 2, 3, 4, 5, 6)
+    private val EXPECTED_TYPES = intArrayOf(
+        TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT64,
+    )
+    private val EXPECTED_ROWS = intArrayOf(
+        3 * BassXLiftNet.HIDDEN,
+        3 * BassXLiftNet.HIDDEN,
+        3 * BassXLiftNet.HIDDEN,
+        3 * BassXLiftNet.HIDDEN,
+        BassXLiftNet.HIDDEN,
+        KOUT_COUNT,
+    )
+    private val EXPECTED_COLS = intArrayOf(
+        BassXLiftNet.INPUTS,
+        BassXLiftNet.HIDDEN,
+        1,
+        1,
+        1,
+        1,
+    )
     private val EXPECTED_COUNTS = intArrayOf(
         3 * BassXLiftNet.HIDDEN * BassXLiftNet.INPUTS,
         3 * BassXLiftNet.HIDDEN * BassXLiftNet.HIDDEN,
@@ -47,7 +73,6 @@ internal object BassXLiftWeightsLoader {
         BassXLiftNet.HIDDEN,
         KOUT_COUNT,
     )
-    private val EXPECTED_SIZES = intArrayOf(4, 4, 4, 4, 4, 8)
 
     fun load(stream: InputStream): BassXLiftWeightData = decode(stream.use { it.readBytes() })
 
@@ -58,8 +83,7 @@ internal object BassXLiftWeightsLoader {
     }
 
     fun decode(bytes: ByteArray): BassXLiftWeightData {
-        val tableEnd = HEADER_BYTES + TABLE_ENTRY_BYTES * SECTION_COUNT
-        require(bytes.size >= tableEnd) { "BassX weight resource is too small: ${bytes.size} bytes" }
+        require(bytes.size >= DATA_OFFSET) { "BassX weight resource is too small: ${bytes.size} bytes" }
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
         val magic = buffer.int
@@ -75,23 +99,41 @@ internal object BassXLiftWeightsLoader {
         val sections = buffer.int
         require(sections == SECTION_COUNT) { "Bad section count: $sections" }
         val bout = Float.fromBits(buffer.int)
+        val expectedCrc = buffer.int
 
-        // validate the section table before reading any data
-        var expectedOffset = tableEnd
+        // validate the section table before reading or checking any data
+        var expectedOffset = DATA_OFFSET
         for (index in 0 until SECTION_COUNT) {
             val id = buffer.int
-            require(id == index + 1) { "Bad section id at $index: $id" }
-            val elementSize = buffer.int
-            require(elementSize == EXPECTED_SIZES[index]) { "Bad element size for section $id: $elementSize" }
+            require(id == EXPECTED_IDS[index]) { "Bad section id at $index: $id" }
+            val type = buffer.int
+            require(type == EXPECTED_TYPES[index]) { "Bad numeric type for section $id: $type" }
+            val rows = buffer.int
+            require(rows == EXPECTED_ROWS[index]) { "Bad row count for section $id: $rows" }
+            val cols = buffer.int
+            require(cols == EXPECTED_COLS[index]) { "Bad column count for section $id: $cols" }
             val count = buffer.int
-            require(count == EXPECTED_COUNTS[index]) { "Bad element count for section $id: $count" }
+            require(count == EXPECTED_COUNTS[index] && count == rows * cols) {
+                "Bad element count for section $id: $count"
+            }
             val offset = buffer.int
             require(offset == expectedOffset) { "Bad offset for section $id: $offset (expected $expectedOffset)" }
+            val elementSize = if (type == TYPE_FLOAT64) 8 else 4
             expectedOffset += count * elementSize
         }
         require(expectedOffset == bytes.size) {
             "BassX weight resource size mismatch: ${bytes.size} bytes (expected $expectedOffset)"
         }
+
+        // check the payload checksum before decoding any weight
+        val crc = CRC32()
+        crc.update(bytes, DATA_OFFSET, bytes.size - DATA_OFFSET)
+        val actualCrc = crc.value.toInt()
+        require(actualCrc == expectedCrc) {
+            "Bad BassX weight checksum: 0x${Integer.toHexString(actualCrc)} " +
+                "(expected 0x${Integer.toHexString(expectedCrc)})"
+        }
+        require(buffer.position() == DATA_OFFSET)
 
         val wih = readFloats(buffer, EXPECTED_COUNTS[0])
         val whh = readFloats(buffer, EXPECTED_COUNTS[1])

@@ -7,6 +7,7 @@ import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.zip.CRC32
 
 /**
  * Guards the binary weight resource: every float/double bit pattern must match the original
@@ -66,6 +67,35 @@ class BassXLiftNetTest {
         }
     }
 
+    @Test fun resourceHeaderAndSectionsMatchTheFormat() {
+        val valid = resourceBytes()
+        assertEquals(35000, valid.size)
+        val buffer = ByteBuffer.wrap(valid).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(BassXLiftWeightsLoader.MAGIC, buffer.int)
+        assertEquals(BassXLiftWeightsLoader.FORMAT_VERSION, buffer.int)
+        assertEquals(BassXLiftNet.HIDDEN, buffer.int)
+        assertEquals(BassXLiftNet.INPUTS, buffer.int)
+        assertEquals(BassXLiftWeightsLoader.KOUT_COUNT, buffer.int)
+        assertEquals(BassXLiftWeightsLoader.SECTION_COUNT, buffer.int)
+        assertEquals(BassXLiftNet.BOUT.toRawBits(), buffer.int)
+        val storedCrc = buffer.int
+        val crc = CRC32().apply { update(valid, BassXLiftWeightsLoader.DATA_OFFSET, valid.size - BassXLiftWeightsLoader.DATA_OFFSET) }
+        assertEquals(crc.value.toInt(), storedCrc)
+        val expected = listOf(
+            // id, type, rows, cols, count, offset
+            listOf(1, 1, 144, 7, 1008, 176),
+            listOf(2, 1, 144, 48, 6912, 4208),
+            listOf(3, 1, 144, 1, 144, 31856),
+            listOf(4, 1, 144, 1, 144, 32432),
+            listOf(5, 1, 48, 1, 48, 33008),
+            listOf(6, 2, 225, 1, 225, 33200),
+        )
+        for (entry in expected) {
+            for (value in entry) assertEquals(value, buffer.int)
+        }
+        assertEquals(valid.size, BassXLiftWeightsLoader.DATA_OFFSET + 34824)
+    }
+
     @Test fun loaderRejectsInvalidFormat() {
         val valid = resourceBytes()
         assertTrue(valid.size > 64)
@@ -80,18 +110,26 @@ class BassXLiftNetTest {
             }
         }
 
+        fun corrupt(offset: Int, value: Int): ByteArray =
+            valid.copyOf().also { putInt(it, offset, value) }
+
         rejects(valid.copyOf(16)) // too small
         rejects(valid.copyOf(valid.size - 4)) // truncated
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 0, 0) }) // bad magic
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 4, 2) }) // bad version
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 8, 47) }) // bad hidden size
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 12, 8) }) // bad input size
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 16, 224) }) // bad KOut count
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 20, 5) }) // bad section count
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 28, 2) }) // bad section id
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 32, 8) }) // bad element size
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 36, 1007) }) // bad count
-        rejects(ByteArray(valid.size).also { valid.copyInto(it); putInt(it, 40, 0) }) // bad offset
+        rejects(corrupt(0, 0)) // bad magic
+        rejects(corrupt(4, 1)) // old version 1
+        rejects(corrupt(4, 3)) // future version 3
+        rejects(corrupt(8, 47)) // bad hidden size
+        rejects(corrupt(12, 8)) // bad input size
+        rejects(corrupt(16, 224)) // bad KOut count
+        rejects(corrupt(20, 5)) // bad section count
+        rejects(corrupt(28, 0)) // bad payload checksum
+        rejects(corrupt(32, 2)) // bad section id
+        rejects(corrupt(36, 2)) // wrong numeric type for a float32 section
+        rejects(corrupt(40, 143)) // bad row count
+        rejects(corrupt(44, 8)) // bad column count
+        rejects(corrupt(48, 1007)) // bad element count
+        rejects(corrupt(52, 0)) // bad offset
+        rejects(valid.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }) // payload differs from checksum
     }
 
     private fun putInt(bytes: ByteArray, offset: Int, value: Int) {

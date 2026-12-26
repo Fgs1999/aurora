@@ -2,8 +2,6 @@ name: Build and test
 
 on:
   push:
-    branches: [main]
-    tags: ['V*']
   pull_request:
   workflow_dispatch:
 

@@ -66,7 +66,7 @@ private class BassXButter3 {
 /**
  * The learned level control: one GRU step per 48 kHz tick. All scratch arrays are preallocated and
  * the weights are captured once at construction, so the audio loop makes no heap allocations, no
- * I/O and no lazy model setup.
+ * I/O, no hash checks and no lazy model setup.
  */
 private class BassXGainNet {
     private val h = FloatArray(BassXLiftNet.HIDDEN)
@@ -110,6 +110,9 @@ private class BassXGainNet {
         for (m in 0 until H) a += wout[m] * h[m]
         out = a
     }
+
+    /** Tests only: copy of the GRU hidden state. */
+    fun hiddenState(): FloatArray = h.copyOf()
 
     /** ln g = -softplus(out), so g is at most 1. */
     fun lnGain(): Double {
@@ -279,6 +282,9 @@ internal class BassXLiftKernel(private val settings: RackBassXLift, private val 
         channels[0].copyStateFrom(previous.channels[0])
         channels[1].copyStateFrom(previous.channels[1])
     }
+
+    /** Tests only: copy of each channel's GRU hidden state (48 floats). */
+    internal fun gruHiddenState(): Array<FloatArray> = Array(channels.size) { channels[it].net.hiddenState() }
 
     private companion object {
         const val HARMONICS_CAP_DB = 10.958
