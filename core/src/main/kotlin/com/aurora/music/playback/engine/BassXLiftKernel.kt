@@ -63,22 +63,21 @@ private class BassXButter3 {
     fun copyStateFrom(previous: BassXButter3) { first.copyStateFrom(previous.first); second.copyStateFrom(previous.second) }
 }
 
-/** Transposed GRU weights, built once and shared by every channel. */
-private object BassXWeights {
-    const val I = BassXLiftNet.INPUTS
-    const val H = BassXLiftNet.HIDDEN
-    val WihT: Array<FloatArray> = Array(I) { k -> FloatArray(3 * H) { j -> BassXLiftNet.Wih[j * I + k] } }
-    val WhhT: Array<FloatArray> = Array(H) { m -> FloatArray(3 * H) { j -> BassXLiftNet.Whh[j * H + m] } }
-}
-
 /**
- * The learned level control: one GRU step per 48 kHz tick. All scratch arrays are preallocated so the
- * audio loop makes no heap allocations.
+ * The learned level control: one GRU step per 48 kHz tick. All scratch arrays are preallocated and
+ * the weights are captured once at construction, so the audio loop makes no heap allocations, no
+ * I/O and no lazy model setup.
  */
 private class BassXGainNet {
     private val h = FloatArray(BassXLiftNet.HIDDEN)
     private val gi = FloatArray(3 * BassXLiftNet.HIDDEN)
     private val gh = FloatArray(3 * BassXLiftNet.HIDDEN)
+    private val wihT = BassXLiftNet.WihT
+    private val whhT = BassXLiftNet.WhhT
+    private val bih = BassXLiftNet.Bih
+    private val bhh = BassXLiftNet.Bhh
+    private val wout = BassXLiftNet.Wout
+    private val bout = BassXLiftNet.BOUT
     private var out = 0.0f
 
     fun reset() {
@@ -92,13 +91,13 @@ private class BassXGainNet {
     fun step(input: FloatArray) {
         val H = BassXLiftNet.HIDDEN
         val I = BassXLiftNet.INPUTS
-        for (j in 0 until 3 * H) { gi[j] = BassXLiftNet.Bih[j]; gh[j] = BassXLiftNet.Bhh[j] }
+        for (j in 0 until 3 * H) { gi[j] = bih[j]; gh[j] = bhh[j] }
         for (k in 0 until I) {
-            val v = input[k]; val row = BassXWeights.WihT[k]
+            val v = input[k]; val row = wihT[k]
             for (j in 0 until 3 * H) gi[j] += row[j] * v
         }
         for (m in 0 until H) {
-            val v = h[m]; val row = BassXWeights.WhhT[m]
+            val v = h[m]; val row = whhT[m]
             for (j in 0 until 3 * H) gh[j] += row[j] * v
         }
         for (j in 0 until H) {
@@ -107,8 +106,8 @@ private class BassXGainNet {
             val n = tanh(gi[2 * H + j] + r * gh[2 * H + j])
             h[j] = (1.0f - z) * n + z * h[j]
         }
-        var a = BassXLiftNet.BOUT
-        for (m in 0 until H) a += BassXLiftNet.Wout[m] * h[m]
+        var a = bout
+        for (m in 0 until H) a += wout[m] * h[m]
         out = a
     }
 
