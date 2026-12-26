@@ -6,10 +6,8 @@ import com.aurora.music.data.RackBassXLift
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asinh
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
-import kotlin.math.ln1p
 import kotlin.math.tan
 
 /** Direct-form II transposed biquad, double precision. */
@@ -68,12 +66,11 @@ private class BassXButter3 {
  * I/O, no hash checks and no lazy model setup.
  */
 private class BassXGainNet {
-    private val h = FloatArray(BassXLiftNet.HIDDEN)
+    val h = FloatArray(BassXLiftNet.HIDDEN)
     private val gi = FloatArray(3 * BassXLiftNet.HIDDEN)
     private val gh = FloatArray(3 * BassXLiftNet.HIDDEN)
     private val wihT = BassXLiftNet.WihT
     private val whhT = BassXLiftNet.WhhT
-    private val bih = BassXLiftNet.Bih
     private val bhh = BassXLiftNet.Bhh
     private val wout = BassXLiftNet.Wout
     private val bout = BassXLiftNet.BOUT
@@ -87,37 +84,58 @@ private class BassXGainNet {
         previous.h.copyInto(h); out = previous.out
     }
 
-    fun step(input: FloatArray) {
+    /**
+     * One GRU tick for a stereo pair. Both channels use the same weight rows, so each weight is
+     * loaded once and applied to both hidden states. The per-channel arithmetic is unchanged.
+     * [constGi] holds the bias plus the four constant inputs (Ratio, Response, Frequency, High-pass).
+     */
+    fun stepPair(other: BassXGainNet, inA: FloatArray, inB: FloatArray, constGi: FloatArray, macroTicks: Int = 1) {
         val H = BassXLiftNet.HIDDEN
-        val I = BassXLiftNet.INPUTS
-        for (j in 0 until 3 * H) { gi[j] = bih[j]; gh[j] = bhh[j] }
-        for (k in 0 until I) {
-            val v = input[k]; val row = wihT[k]
-            for (j in 0 until 3 * H) gi[j] += row[j] * v
+        val J = 3 * H
+        val giA = gi; val giB = other.gi
+        val ghA = gh; val ghB = other.gh
+        val hA = h; val hB = other.h
+        for (j in 0 until J) {
+            giA[j] = constGi[j]; giB[j] = constGi[j]
+            ghA[j] = bhh[j]; ghB[j] = bhh[j]
+        }
+        for (index in BassXLiftNet.VARYING_INPUTS) {
+            val va = inA[index]; val vb = inB[index]; val row = wihT[index]
+            for (j in 0 until J) { val w = row[j]; giA[j] += w * va; giB[j] += w * vb }
         }
         for (m in 0 until H) {
-            val v = h[m]; val row = whhT[m]
-            for (j in 0 until 3 * H) gh[j] += row[j] * v
+            val va = hA[m]; val vb = hB[m]; val row = whhT[m]
+            for (j in 0 until J) { val w = row[j]; ghA[j] += w * va; ghB[j] += w * vb }
         }
-        for (j in 0 until H) {
-            val r = BassXMath.sigmoid(gi[j] + gh[j])
-            val z = BassXMath.sigmoid(gi[H + j] + gh[H + j])
-            val n = BassXMath.tanh(gi[2 * H + j] + r * gh[2 * H + j])
-            h[j] = (1.0f - z) * n + z * h[j]
+        for (t in 0 until H) {
+            val rA = BassXMath.sigmoid(giA[t] + ghA[t])
+            var zA = BassXMath.sigmoid(giA[H + t] + ghA[H + t])
+            val nA = BassXMath.tanh(giA[2 * H + t] + rA * ghA[2 * H + t])
+            val rB = BassXMath.sigmoid(giB[t] + ghB[t])
+            var zB = BassXMath.sigmoid(giB[H + t] + ghB[H + t])
+            val nB = BassXMath.tanh(giB[2 * H + t] + rB * ghB[2 * H + t])
+            if (macroTicks > 1) {
+                val baseA = zA; val baseB = zB
+                var e = macroTicks
+                while (e > 1) { zA *= baseA; zB *= baseB; e-- }
+            }
+            hA[t] = (1.0f - zA) * nA + zA * hA[t]
+            hB[t] = (1.0f - zB) * nB + zB * hB[t]
         }
-        var a = bout
-        for (m in 0 until H) a += wout[m] * h[m]
-        out = a
+        var aA = bout; var aB = bout
+        for (t in 0 until H) {
+            val w = wout[t]
+            aA += w * hA[t]
+            aB += w * hB[t]
+        }
+        out = aA; other.out = aB
     }
 
     /** Tests only: copy of the GRU hidden state. */
     fun hiddenState(): FloatArray = h.copyOf()
 
-    /** ln g = -softplus(out), so g is at most 1. */
-    fun lnGain(): Double {
-        val v = out.toDouble()
-        return -(if (v > 20.0) v else ln1p(exp(v)))
-    }
+    /** g = exp(-softplus(out)) = sigmoid(-out), so g is at most 1. */
+    fun gain(): Double = BassXMath.sigmoid(-out).toDouble()
 }
 
 private class BassXChannelState {
@@ -191,9 +209,17 @@ internal class BassXLiftKernel(private val settings: RackBassXLift, private val 
     private var logF = 0.0f
     private var kOut = 1.0
     private var step48 = 48000.0 / rate
+    private val constGi = FloatArray(3 * BassXLiftNet.HIDDEN)
 
     /** Tests only: >= 0 replaces the learned level control with this gain. */
     internal var fixedGain = -1.0
+
+    /**
+     * The GRU level control runs once every this many 48 kHz ticks. The update gate is raised to
+     * the power of the step (z^k), so the learned time constants stay the same as at 48 kHz.
+     * Tests can set 1 to compare with the full-rate reference.
+     */
+    internal var macroTicks = MACRO_TICKS
 
     init {
         val s = settings.validate()
@@ -208,6 +234,14 @@ internal class BassXLiftKernel(private val settings: RackBassXLift, private val 
         freq = kotlin.math.round(s.frequencyHz).coerceIn(32.0, 256.0)
         hpMode = s.highPass.ordinal.coerceIn(0, 2)
         design()
+        val hpConst = (hpMode - 1).toFloat()
+        for (j in constGi.indices) {
+            constGi[j] = BassXLiftNet.Bih[j] +
+                BassXLiftNet.WihT[2][j] * lnRatio +
+                BassXLiftNet.WihT[3][j] * respFeat +
+                BassXLiftNet.WihT[4][j] * logF +
+                BassXLiftNet.WihT[6][j] * hpConst
+        }
         reset()
     }
 
@@ -243,51 +277,99 @@ internal class BassXLiftKernel(private val settings: RackBassXLift, private val 
     private fun feat(v: Double): Float = (abs(asinh(v / FEATURE_SCALE)) / FEATURE_DIV).toFloat()
 
     override fun process(block: AudioBlock, volume: Double) {
+        val samples = block.samples
         var index = 0
         while (index < block.sampleCount) {
-            block.samples[index] = processSample(block.samples[index], channels[0])
-            block.samples[index + 1] = processSample(block.samples[index + 1], channels[1])
+            processPair(samples, index)
             index += 2
         }
     }
 
-    private fun processSample(input: Double, c: BassXChannelState): Double {
-        val x = input * inputGain
-        val lo = c.lp.run(x)
-        val hi = c.hp.run(x)
+    private fun processPair(samples: DoubleArray, index: Int) {
+        val c0 = channels[0]; val c1 = channels[1]
+        val x0 = samples[index] * inputGain
+        val x1 = samples[index + 1] * inputGain
+        val lo0 = c0.lp.run(x0); val hi0 = c0.hp.run(x0)
+        val lo1 = c1.lp.run(x1); val hi1 = c1.hp.run(x1)
         // the monitors and a silent Harmonics fader do not need the generated part
-        if (monitor == RackBassXMonitor.ORIGINAL_BASS) return lo.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
-        if (monitor == RackBassXMonitor.AUDIO && harmonicsGain == 0.0) return (hi + originalGain * lo).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+        if (monitor == RackBassXMonitor.ORIGINAL_BASS) {
+            samples[index] = lo0.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+            samples[index + 1] = lo1.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+            return
+        }
+        if (monitor == RackBassXMonitor.AUDIO && harmonicsGain == 0.0) {
+            samples[index] = (hi0 + originalGain * lo0).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+            samples[index + 1] = (hi1 + originalGain * lo1).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+            return
+        }
 
         // the level control listens after HP_G: z = K(F) HP_G(u), with its own filter state
-        val z = kOut * c.zG2.run(c.zG1.run(lo))
-        val f = c.fCur
-        f[0] = feat(x); f[1] = feat(lo); f[2] = lnRatio; f[3] = respFeat; f[4] = logF; f[5] = feat(z); f[6] = (hpMode - 1).toFloat()
-        val tPrev = c.tNow
-        c.tNow += step48
-        var tick = floor(tPrev) + 1.0
-        while (tick <= c.tNow) {
-            val w = ((tick - tPrev) / step48).toFloat()
-            for (m in 0 until BassXLiftNet.INPUTS) c.netIn[m] = c.fPrev[m] + w * (f[m] - c.fPrev[m])
-            c.net.step(c.netIn)
-            tick += 1.0
+        val z0 = kOut * c0.zG2.run(c0.zG1.run(lo0))
+        val z1 = kOut * c1.zG2.run(c1.zG1.run(lo1))
+        val f0 = c0.fCur; val f1 = c1.fCur
+        f0[0] = feat(x0); f0[1] = feat(lo0); f0[5] = feat(z0)
+        f1[0] = feat(x1); f1[1] = feat(lo1); f1[5] = feat(z1)
+        val tPrev = c0.tNow
+        c0.tNow += step48
+        c1.tNow = c0.tNow
+        val macro = macroTicks
+        if (macro == 1) {
+            var tick = floor(tPrev) + 1.0
+            while (tick <= c0.tNow) {
+                val w = ((tick - tPrev) / step48).toFloat()
+                for (m in 0 until BassXLiftNet.VARYING_INPUTS.size) {
+                    val k = BassXLiftNet.VARYING_INPUTS[m]
+                    c0.netIn[k] = c0.fPrev[k] + w * (f0[k] - c0.fPrev[k])
+                    c1.netIn[k] = c1.fPrev[k] + w * (f1[k] - c1.fPrev[k])
+                }
+                c0.net.stepPair(c1.net, c0.netIn, c1.netIn, constGi)
+                tick += 1.0
+            }
+        } else {
+            val half = macro / 2
+            var tick = (floor((tPrev - half) / macro) + 1.0) * macro + half
+            while (tick <= c0.tNow) {
+                val w = ((tick - tPrev) / step48).toFloat()
+                for (m in 0 until BassXLiftNet.VARYING_INPUTS.size) {
+                    val k = BassXLiftNet.VARYING_INPUTS[m]
+                    c0.netIn[k] = c0.fPrev[k] + w * (f0[k] - c0.fPrev[k])
+                    c1.netIn[k] = c1.fPrev[k] + w * (f1[k] - c1.fPrev[k])
+                }
+                c0.net.stepPair(c1.net, c0.netIn, c1.netIn, constGi, macro)
+                tick += macro
+            }
         }
-        if (c.tNow > 1.0e6) c.tNow -= floor(c.tNow)
-        f.copyInto(c.fPrev)
-        val g = if (fixedGain >= 0.0) fixedGain else exp(c.net.lnGain())
+        if (c0.tNow > 1.0e6) {
+            val drop = floor(c0.tNow)
+            c0.tNow -= drop; c1.tNow -= drop
+        }
+        for (m in 0 until BassXLiftNet.VARYING_INPUTS.size) {
+            val k = BassXLiftNet.VARYING_INPUTS[m]
+            c0.fPrev[k] = f0[k]; c1.fPrev[k] = f1[k]
+        }
+        val g0 = if (fixedGain >= 0.0) fixedGain else c0.net.gain()
+        val g1 = if (fixedGain >= 0.0) fixedGain else c1.net.gain()
 
         // the Decay feedback: y = g u (1 + a HP_B(y) of the previous sample), held within +-1
-        val y = (g * lo * (1.0 + a * c.vPrev)).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
-        c.vPrev = c.hpB.run(y)
-        val generated = -kOut * c.hpG2.run(c.hpG1.run(y))
+        val y0 = (g0 * lo0 * (1.0 + a * c0.vPrev)).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+        c0.vPrev = c0.hpB.run(y0)
+        val gen0 = -kOut * c0.hpG2.run(c0.hpG1.run(y0))
+        val y1 = (g1 * lo1 * (1.0 + a * c1.vPrev)).coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+        c1.vPrev = c1.hpB.run(y1)
+        val gen1 = -kOut * c1.hpG2.run(c1.hpG1.run(y1))
 
-        var out = when (monitor) {
-            RackBassXMonitor.HARMONICS -> generated
-            RackBassXMonitor.ORIGINAL_BASS -> lo
-            RackBassXMonitor.AUDIO -> hi + originalGain * lo + harmonicsGain * generated
+        val outA = when (monitor) {
+            RackBassXMonitor.HARMONICS -> gen0
+            RackBassXMonitor.ORIGINAL_BASS -> lo0
+            RackBassXMonitor.AUDIO -> hi0 + originalGain * lo0 + harmonicsGain * gen0
         }
-        out = out.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
-        return out
+        val outB = when (monitor) {
+            RackBassXMonitor.HARMONICS -> gen1
+            RackBassXMonitor.ORIGINAL_BASS -> lo1
+            RackBassXMonitor.AUDIO -> hi1 + originalGain * lo1 + harmonicsGain * gen1
+        }
+        samples[index] = outA.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
+        samples[index + 1] = outB.coerceIn(-CLIP_LEVEL, CLIP_LEVEL)
     }
 
     override fun reset() {
@@ -304,6 +386,7 @@ internal class BassXLiftKernel(private val settings: RackBassXLift, private val 
     internal fun gruHiddenState(): Array<FloatArray> = Array(channels.size) { channels[it].net.hiddenState() }
 
     private companion object {
+        const val MACRO_TICKS = 4
         const val HARMONICS_CAP_DB = 10.958
         const val FEATURE_SCALE = 1.0e-3
         const val FEATURE_DIV = 8.0

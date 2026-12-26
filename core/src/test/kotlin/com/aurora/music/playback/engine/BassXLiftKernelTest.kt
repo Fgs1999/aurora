@@ -206,6 +206,18 @@ class BassXLiftKernelTest {
         assertArrayEquals(render(kernel, x), render(continued, x), 0.0)
     }
 
+    @Test fun macroStepLevelControlKeepsTheReferenceResponse() {
+        val s = settings(harmonicsDb = 6.0, ratio = 2.0, responseMs = 15.0)
+        val x = tone(60.0, 1.5, -12.0)
+        val reference = BassXLiftKernel(s, rate).also { it.macroTicks = 1 }
+        val reduced = BassXLiftKernel(s, rate)
+        val diff = rmsDiffDb(render(reduced, x), render(reference, x))
+        assertTrue("macro step level control error $diff dB", diff < -40.0)
+        val mono = DoubleArray(x.size) { x[it - (it % 2)] }
+        val both = render(BassXLiftKernel(s, rate), mono)
+        for (i in both.indices step 2) assertEquals("mono sample $i", both[i], both[i + 1], 0.0)
+    }
+
     @Test fun fastGruMathStaysWithinFloatTolerance() {
         var maxTanh = 0.0
         var maxSigmoid = 0.0

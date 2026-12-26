@@ -162,6 +162,9 @@ internal object BassXLiftWeightsLoader {
 internal object BassXLiftNet {
     const val HIDDEN = 48
     const val INPUTS = 7
+
+    /** Inputs that change every sample: feat(x), feat(lo), feat(z). */
+    val VARYING_INPUTS = intArrayOf(0, 1, 5)
     const val KOUT_COUNT = BassXLiftWeightsLoader.KOUT_COUNT
     const val RESOURCE = BassXLiftWeightsLoader.RESOURCE
 
