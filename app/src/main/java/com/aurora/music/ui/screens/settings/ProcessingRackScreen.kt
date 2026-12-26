@@ -244,7 +244,7 @@ fun ProcessingRackScreen(contentPadding: PaddingValues, onBack: () -> Unit,
                                                     wet = if (kind == RackNodeKind.SPACE) .25f else 1f,
                                                     audio = AudioPrefs(dspLimiterEnabled = false, dspLimiterCeilingDb = -1f),
                                                     exciter = if (kind == RackNodeKind.EXCITER) RackExciter() else null,
-                                                    bassX = if (kind == RackNodeKind.BASS_XLIFT) RackBassXLift() else null)
+                                                    bassX = if (kind == RackNodeKind.BASS_XLIFT) RackBassXPresets.presets.first { it.settings.harmonicsDb > -99.0 }.settings else null)
                                                 change { RackStages.append(it, listOf(node)) }
                                                 editingId = node.id
                                             })

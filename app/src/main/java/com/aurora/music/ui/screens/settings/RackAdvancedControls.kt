@@ -254,9 +254,9 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                     SettingsSwitchRow(title = "Linear Phase", checked = e.phase == RackExciterPhase.LINEAR, onCheckedChange = { edit(e.copy(phase = if (it) RackExciterPhase.LINEAR else RackExciterPhase.MINIMUM)) })
                     SegmentedRow("Stereo Mode", listOf("L/R", "M/S"), e.stereoMode.ordinal) { edit(e.copy(stereoMode = RackExciterStereo.entries[it])) }
                     SettingsSwitchRow(title = "Ganged", checked = e.ganged, onCheckedChange = { edit(e.copy(ganged = it)) })
-                    SegmentedRow("Channel", listOf("Ch 1", "Ch 2"), e.channel.ordinal) { edit(e.copy(channel = RackExciterChannel.entries[it])) }
-                    AdvancedSlider("2nd Harmonic Level", e.secondLevel * 100, 0.0..100.0, "%") { edit(e.copy(secondLevel = it / 100)) }
-                    SegmentedRow("Subtle Gain", listOf("-12 dB", "-24 dB"), if (e.subtleGainDb == -24.0) 1 else 0) { edit(e.copy(subtleGainDb = if (it == 0) -12.0 else -24.0)) }
+                    if (!e.ganged) SegmentedRow("Channel", listOf("Ch 1", "Ch 2"), e.channel.ordinal) { edit(e.copy(channel = RackExciterChannel.entries[it])) }
+                    if (e.secondEnabled) AdvancedSlider("2nd Harmonic Level", e.secondLevel * 100, 0.0..100.0, "%") { edit(e.copy(secondLevel = it / 100)) }
+                    if (e.subtle) SegmentedRow("Subtle Gain", listOf("-12 dB", "-24 dB"), if (e.subtleGainDb == -24.0) 1 else 0) { edit(e.copy(subtleGainDb = if (it == 0) -12.0 else -24.0)) }
                 }
             }
         }
@@ -291,6 +291,8 @@ internal fun RackAdvancedControls(node: ProcessingRackNode, onEdit: ((Processing
                 AdvancedSlider("Input", b.inputDb, -100.0..0.0, "dB") { edit(b.copy(inputDb = rounded(it, 0.1).coerceIn(-100.0, 0.0))) }
                 AdvancedSlider("Original Bass", b.originalBassDb, -100.0..12.0, "dB") { edit(b.copy(originalBassDb = rounded(it, 0.1).coerceIn(-100.0, 12.0))) }
                 AdvancedSlider("Harmonics", b.harmonicsDb, -100.0..12.0, "dB") { edit(b.copy(harmonicsDb = rounded(it, 0.1).coerceIn(-100.0, 12.0))) }
+                if (b.monitor == RackBassXMonitor.AUDIO && b.harmonicsDb <= -99.0) Text("Harmonics is at -100 dB, so no bass is generated and Frequency, Ratio, Response, Decay and High Pass do nothing. Raise the Harmonics fader to make bass.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 BassXBandGraph(b, Modifier.fillMaxWidth().height(140.dp).padding(horizontal = 20.dp, vertical = 8.dp))
                 Text("Original bass (blue) and generated harmonics (orange). Below Frequency the bass gets harmonics for small speakers; above it the signal passes unaltered.",
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
