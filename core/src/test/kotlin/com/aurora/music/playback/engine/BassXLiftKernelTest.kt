@@ -206,6 +206,19 @@ class BassXLiftKernelTest {
         assertArrayEquals(render(kernel, x), render(continued, x), 0.0)
     }
 
+    @Test fun fastGruMathStaysWithinFloatTolerance() {
+        var maxTanh = 0.0
+        var maxSigmoid = 0.0
+        var x = -10.0
+        while (x <= 10.0) {
+            maxTanh = maxOf(maxTanh, abs(BassXMath.tanh(x.toFloat()) - StrictMath.tanh(x)))
+            maxSigmoid = maxOf(maxSigmoid, abs(BassXMath.sigmoid(x.toFloat()) - 1.0 / (1.0 + StrictMath.exp(-x))))
+            x += 0.001
+        }
+        assertTrue("tanh error $maxTanh", maxTanh < 2.5e-6)
+        assertTrue("sigmoid error $maxSigmoid", maxSigmoid < 1.5e-6)
+    }
+
     @Test fun settingsRoundTripInRackAndSignalPathReportsBassXLift() {
         assertEquals(22, RackBassXPresets.presets.size)
         val preset = RackBassXPresets.presets[1]

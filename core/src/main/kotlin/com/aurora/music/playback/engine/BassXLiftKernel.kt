@@ -11,7 +11,6 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.ln1p
 import kotlin.math.tan
-import kotlin.math.tanh
 
 /** Direct-form II transposed biquad, double precision. */
 private class BassXBiquad {
@@ -101,9 +100,9 @@ private class BassXGainNet {
             for (j in 0 until 3 * H) gh[j] += row[j] * v
         }
         for (j in 0 until H) {
-            val r = 1.0f / (1.0f + exp(-(gi[j] + gh[j])))
-            val z = 1.0f / (1.0f + exp(-(gi[H + j] + gh[H + j])))
-            val n = tanh(gi[2 * H + j] + r * gh[2 * H + j])
+            val r = BassXMath.sigmoid(gi[j] + gh[j])
+            val z = BassXMath.sigmoid(gi[H + j] + gh[H + j])
+            val n = BassXMath.tanh(gi[2 * H + j] + r * gh[2 * H + j])
             h[j] = (1.0f - z) * n + z * h[j]
         }
         var a = bout
@@ -148,6 +147,24 @@ private class BassXChannelState {
         net.copyStateFrom(previous.net); tNow = previous.tNow; vPrev = previous.vPrev
         previous.fPrev.copyInto(fPrev)
     }
+}
+
+/** Table tanh and sigmoid for the GRU, accurate to about 2e-6 and faster than libm on the audio thread. */
+internal object BassXMath {
+    private const val SIZE = 4096
+    private const val RANGE = 8.0
+    private const val SCALE = SIZE / (2 * RANGE)
+    private val TANH = FloatArray(SIZE + 1) { StrictMath.tanh(-RANGE + it / SCALE).toFloat() }
+
+    fun tanh(x: Float): Float {
+        if (x <= -RANGE.toFloat()) return -1.0f
+        if (x >= RANGE.toFloat()) return 1.0f
+        val p = (x + RANGE.toFloat()) * SCALE.toFloat()
+        val i = p.toInt()
+        return TANH[i] + (TANH[i + 1] - TANH[i]) * (p - i)
+    }
+
+    fun sigmoid(x: Float): Float = 0.5f + 0.5f * tanh(0.5f * x)
 }
 
 /**
