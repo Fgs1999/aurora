@@ -206,6 +206,10 @@ internal class ExciterKernel(private val settings: RackExciter, private val rate
     private val dcPreviousInput = DoubleArray(2)
     private val dcPreviousOutput = DoubleArray(2)
     private val dcR = 0.995.pow(48000.0 / rate)
+    // - DC blocker on the gained wet path (about 1.5 Hz at 48 kHz) removes the DC made by gain riding and 2nd harmonic distortion
+    private val wetDcInput = DoubleArray(2)
+    private val wetDcOutput = DoubleArray(2)
+    private val wetDcR = 0.9998.pow(48000.0 / rate)
     private val betaCoefficient = exp(-1.0 / (0.050 * osRate))
     private val masteringNumerator = DoubleArray(2)
     private val masteringDenominator = DoubleArray(2)
@@ -247,6 +251,8 @@ internal class ExciterKernel(private val settings: RackExciter, private val rate
         val processA = settings.ganged || settings.channel == RackExciterChannel.CH1
         val processB = settings.ganged || settings.channel == RackExciterChannel.CH2
         var i = 0
+        var blockActive = false
+        var blockClip = false
         while (i < block.sampleCount) {
             frameActive = false
             frameClip = false
@@ -270,8 +276,11 @@ internal class ExciterKernel(private val settings: RackExciter, private val rate
             }
             val phasedL = alignedDry(dryL, 0)
             val phasedR = alignedDry(dryR, 1)
-            val dryOutL = if (settings.monitor) 0.0 else phasedL
-            val dryOutR = if (settings.monitor) 0.0 else phasedR
+            var dryOutL = if (settings.monitor) 0.0 else phasedL
+            var dryOutR = if (settings.monitor) 0.0 else phasedR
+            // the all-pass phase matchers can overshoot on a sudden start; keep DRY under the ceiling by scaling the pair
+            val dryOverflow = maxOf(abs(dryOutL), abs(dryOutR))
+            if (dryOverflow > ceiling) { val scale = ceiling / dryOverflow; dryOutL *= scale; dryOutR *= scale }
             smoothedGain = settings.amount + gainCoefficient * (smoothedGain - settings.amount)
             var allowed = maxGain(dryOutL, wetL, previousLeft)
             allowed = minOf(allowed, maxGain(dryOutR, wetR, previousRight))
@@ -279,18 +288,26 @@ internal class ExciterKernel(private val settings: RackExciter, private val rate
             effectiveGain = if (desired < effectiveGain) desired
             else desired + guardReleaseCoefficient * (effectiveGain - desired)
             if (effectiveGain < 0.0) effectiveGain = 0.0
-            val outL = dryOutL + effectiveGain * wetL
-            val outR = dryOutR + effectiveGain * wetR
-            block.samples[i] = outL
-            block.samples[i + 1] = outR
+            val wetOutL = effectiveGain * wetL
+            val wetOutR = effectiveGain * wetR
+            val filteredWetL = wetOutL - wetDcInput[0] + wetDcR * wetDcOutput[0]
+            wetDcInput[0] = wetOutL; wetDcOutput[0] = filteredWetL
+            val filteredWetR = wetOutR - wetDcInput[1] + wetDcR * wetDcOutput[1]
+            wetDcInput[1] = wetOutR; wetDcOutput[1] = filteredWetR
+            val outL = dryOutL + filteredWetL
+            val outR = dryOutR + filteredWetR
             previousLeft = outL
             previousRight = outR
-            ledState = when {
-                frameClip -> ExciterLedState.CLIPPING
-                frameActive -> ExciterLedState.ACTIVE
-                else -> ExciterLedState.IDLE
-            }
+            blockActive = blockActive || frameActive
+            blockClip = blockClip || frameClip
+            block.samples[i] = outL
+            block.samples[i + 1] = outR
             i += 2
+        }
+        ledState = when {
+            blockClip -> ExciterLedState.CLIPPING
+            blockActive -> ExciterLedState.ACTIVE
+            else -> ExciterLedState.IDLE
         }
     }
 
@@ -426,6 +443,7 @@ internal class ExciterKernel(private val settings: RackExciter, private val rate
         secondPrevU.fill(0.0); secondPrevF.fill(0.0)
         envelope.fill(0.0)
         dcPreviousInput.fill(0.0); dcPreviousOutput.fill(0.0)
+        wetDcInput.fill(0.0); wetDcOutput.fill(0.0)
         masteringNumerator.fill(0.0); masteringDenominator.fill(0.0)
         smoothedGain = 0.0; effectiveGain = 0.0
         previousLeft = 0.0; previousRight = 0.0
