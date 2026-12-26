@@ -391,6 +391,7 @@ private fun RackNodeEditor(node: ProcessingRackNode, totalBands: Int, rackEnable
     onSplitEq: (() -> Unit)? = null) {
     val audio = node.audio
     val legacy = node.kind == RackNodeKind.LEGACY_DSP
+    val stageActive = rackEnabled || node.kind == RackNodeKind.EXCITER || node.kind == RackNodeKind.BASS_XLIFT
     var legacySection by rememberSaveable(node.id) { mutableStateOf(appString(R.string.text_equalizer_3b64a9)) }
     var sectionMenu by remember { mutableStateOf(false) }
     var showResponse by rememberSaveable(node.id) { mutableStateOf(false) }
@@ -404,7 +405,7 @@ private fun RackNodeEditor(node: ProcessingRackNode, totalBands: Int, rackEnable
             item {
                 SettingsGroup {
                     SettingsSwitchRow(title = appString(R.string.text_bypass_stage_2c4421), checked = node.bypass,
-                        subtitle = if (rackEnabled) appString(R.string.text_keep_the_settings_while_passing_this_stage_unchanged_4d9857) else appString(R.string.text_this_rack_is_currently_inactive_f790d2),
+                        subtitle = if (stageActive) appString(R.string.text_keep_the_settings_while_passing_this_stage_unchanged_4d9857) else appString(R.string.text_this_rack_is_currently_inactive_f790d2),
                         onCheckedChange = { bypass -> onEdit { it.copy(bypass = bypass) } })
                     SettingsSliderRow(appString(R.string.text_wet_dry_6769a1), appString(R.string.text_wet_76d013, ((node.wet * 100).roundToInt())), node.wet, 0f..1f) { wet -> onEdit { it.copy(wet = wet) } }
                     SettingsNavRow(Icons.Filled.AccountTree, appString(R.string.text_stage_inputs_c5a9f4), node.inputs?.let { appString(R.string.text_inputs_43db9d, it.size) } ?: appString(R.string.text_previous_stage_252786), onClick = onRouting)

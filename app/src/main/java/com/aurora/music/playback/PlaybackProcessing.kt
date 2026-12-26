@@ -70,7 +70,7 @@ internal class PlaybackProcessing(
         (precisionChains + compatibilityChains).forEach { chain ->
             // off and system mono still run in binary64 before the output boundary
             chain.applyDsp(params, mode, monoAudioPref, ap.dspConvEnabled, ap.dspConvMakeupDb)
-            chain.updateRack(lastRack.activeFor(mode))
+            chain.updateRack(lastRack.activeFor(mode, ap, monoAudioPref))
             chain.reverbSettings = reverbPrefs
         }
         pushMix()
@@ -102,7 +102,7 @@ internal class PlaybackProcessing(
         params = currentDspParams, mode = lastAudioPrefs?.dspMode ?: DspMode.OFF,
         mono = monoAudioPref, impulse = currentImpulse, convolution = lastAudioPrefs?.dspConvEnabled == true,
         convolutionGain = lastAudioPrefs?.dspConvMakeupDb ?: 0f, audioSessionId = audioSessionId,
-        replayGain = replayGain, rack = lastRack?.takeIf { it.enabled && lastAudioPrefs?.dspMode == DspMode.CUSTOM },
+        replayGain = replayGain, rack = lastRack.activeFor(lastAudioPrefs?.dspMode ?: DspMode.OFF, lastAudioPrefs, monoAudioPref),
         rackImpulses = rackImpulses, tpdfDither = outputRatePolicy.tpdfDither, relativeVolume = volume,
         noiseShaping = outputRatePolicy.noiseShaping == true, reverb = reverbPrefs)
 }

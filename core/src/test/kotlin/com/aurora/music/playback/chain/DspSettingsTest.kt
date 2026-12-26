@@ -4,6 +4,11 @@ import com.aurora.music.data.AudioPrefs
 import com.aurora.music.data.DspMode
 import com.aurora.music.data.ParamBand
 import com.aurora.music.data.ProcessingRack
+import com.aurora.music.data.ProcessingRackNode
+import com.aurora.music.data.RackBassXLift
+import com.aurora.music.data.RackExciter
+import com.aurora.music.data.RackNodeKind
+import java.util.UUID
 import com.aurora.music.playback.DspBand
 import com.aurora.music.playback.DspCoeffBuilder
 import com.aurora.music.playback.DspParams
@@ -58,6 +63,33 @@ class DspSettingsTest {
         assertSame(rack, rack.activeFor(DspMode.CUSTOM))
         assertNull(rack.activeFor(DspMode.OFF))
         assertNull(rack.copy(enabled = false).activeFor(DspMode.CUSTOM))
+    }
+
+    @Test fun exciterAndBassXRunInStandardModeAndOtherStagesStayOut() {
+        fun node(kind: RackNodeKind, bypass: Boolean = false) = ProcessingRackNode(UUID.randomUUID().toString(), kind.name, kind, bypass = bypass,
+            exciter = if (kind == RackNodeKind.EXCITER) RackExciter(amount = 0.8, harmonics = 0.8) else null,
+            bassX = if (kind == RackNodeKind.BASS_XLIFT) RackBassXLift(harmonicsDb = -10.0) else null)
+        val exciter = node(RackNodeKind.EXCITER)
+        val bassX = node(RackNodeKind.BASS_XLIFT)
+        val rack = ProcessingRack(enabled = false, nodes = listOf(node(RackNodeKind.GAIN), node(RackNodeKind.EXCITER, bypass = true), exciter, bassX))
+        val standard = AudioPrefs(dspMode = DspMode.CUSTOM, dspPreampDb = -6f, dspLimiterEnabled = false)
+        val active = rack.activeFor(DspMode.CUSTOM, standard, false)!!
+        assertTrue(active.enabled)
+        assertEquals(listOf(RackNodeKind.LEGACY_DSP, RackNodeKind.CONVOLUTION, RackNodeKind.EXCITER, RackNodeKind.BASS_XLIFT), active.nodes.map { it.kind })
+        assertEquals(exciter.id, active.nodes[2].id)
+        assertNull(active.nodes[2].inputs)
+        assertTrue(active.nodes.none { it.kind == RackNodeKind.GAIN })
+        val system = rack.activeFor(DspMode.SYSTEM, standard.copy(dspMode = DspMode.SYSTEM), false)!!
+        assertEquals(listOf(RackNodeKind.LEGACY_DSP, RackNodeKind.CONVOLUTION, RackNodeKind.EXCITER, RackNodeKind.BASS_XLIFT), system.nodes.map { it.kind })
+        assertNull(ProcessingRack(enabled = false, nodes = listOf(node(RackNodeKind.GAIN))).activeFor(DspMode.CUSTOM, standard, false))
+        val enabledRack = rack.copy(enabled = true, nodes = listOf(exciter))
+        assertSame(enabledRack, enabledRack.activeFor(DspMode.CUSTOM, standard, false))
+
+        val plain = render(PrecisionBlockProcessor().apply { applySettings(DspChainSettings(standard)) })
+        val processed = render(PrecisionBlockProcessor().apply { applySettings(DspChainSettings(standard, false, rack)) })
+        var error = 0.0; var reference = 0.0
+        for (i in plain.indices) { val d = processed.getOrElse(i) { 0.0 } - plain[i]; error += d * d; reference += plain[i] * plain[i] }
+        assertTrue("Standard mode must hear the exciter and BassX stages", error > reference * 1e-6)
     }
 
     private fun PrecisionBlockProcessor.legacyApply(ap: AudioPrefs, mono: Boolean) {

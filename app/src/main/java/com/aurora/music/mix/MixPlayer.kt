@@ -17,7 +17,6 @@ import com.aurora.music.model.Song
 import com.aurora.music.playback.*
 import com.aurora.music.data.DspMode
 import com.aurora.music.data.ReverbPrefs
-import com.aurora.music.playback.chain.activeFor
 import com.aurora.music.playback.chain.applyDsp
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -227,7 +226,7 @@ class MixPlayer(
         deck.globalProcessor.tpdfDither = config.tpdfDither
         deck.globalProcessor.noiseShaping = config.noiseShaping
         if (changedImpulse) engine.setImpulse(config.impulse, config.convolutionGain)
-        engine.updateRack(config.rack.activeFor(config.mode))
+        engine.updateRack(config.rack?.takeIf { it.enabled })
     }
 
     val processingDescription: String get() {

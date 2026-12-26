@@ -13,6 +13,7 @@ import com.aurora.music.data.ProcessingPlaybackPrefs
 import com.aurora.music.data.ProcessingRack
 import com.aurora.music.data.ProcessingSnapshot
 import com.aurora.music.playback.ImpulseResponse
+import com.aurora.music.playback.chain.activeFor
 import com.aurora.music.playback.engine.AudioBlock
 import com.aurora.music.playback.engine.AudioStreamFormat
 import com.aurora.music.playback.engine.ChannelLayout
@@ -129,8 +130,8 @@ object ProcessedNetworkRenderer {
     ): RenderedNetworkAudio {
         var writer: NetworkWaveWriter? = null
         try {
-            val rack = if (snapshot.audio.dspMode == DspMode.CUSTOM && snapshot.rack.enabled) snapshot.rack
-                else ProcessingRack.legacy(snapshot.audio, snapshot.playback.monoAudio).copy(enabled = true)
+            val rack = snapshot.rack.activeFor(snapshot.audio.dspMode, snapshot.audio, snapshot.playback.monoAudio)
+                ?: ProcessingRack.legacy(snapshot.audio, snapshot.playback.monoAudio).copy(enabled = true)
             var processor: NetworkPcmProcessor? = null
             var decoded: AudioBlock? = null
             var encoding = AudioFormat.ENCODING_PCM_16BIT
